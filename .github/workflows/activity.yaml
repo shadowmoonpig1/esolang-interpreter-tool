@@ -1,0 +1,80 @@
+name: Auto Commit Activity
+permissions:
+  contents: write
+
+on:
+  schedule:
+    - cron: '0 */2 * * *'
+  workflow_dispatch:
+
+jobs:
+  keep-alive:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Random Delay
+        uses: actions/github-script@v7
+        with:
+          script: |
+            await new Promise(r => setTimeout(r, Math.floor(Math.random() * 45000)));
+            
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const path = ".github/activity_log.txt";
+            const branch = "main";
+            
+            const words = ["fix", "update", "refactor", "add", "remove", "improve", "optimize", "feature", "bug", "docs", "test", "style", "cleanup", "tweak", "config", "patch"];
+            
+            async function getFile() {
+              try {
+                const { data } = await github.rest.repos.getContent({
+                  owner, repo, path, ref: branch,
+                });
+                if (Array.isArray(data)) throw new Error('Path is a directory');
+                const content = Buffer.from(data.content, 'base64').toString('utf8');
+                return { content, sha: data.sha };
+              } catch (e) {
+                if (e.status === 404) return { content: '', sha: undefined };
+                throw e;
+              }
+            }
+            
+            function getRandomMessage() {
+              const num = Math.floor(Math.random() * 10000);
+              const w1 = words[Math.floor(Math.random() * words.length)];
+              const w2 = words[Math.floor(Math.random() * words.length)];
+              return `${w1} ${w2} (${num})`;
+            }
+            
+            let lastError;
+            for (let attempt = 1; attempt <= 4; attempt++) {
+              try {
+                const { content, sha } = await getFile();
+                const newLine = `r=${Math.random().toString(36).slice(2, 10)} t=${Date.now()} run=${context.runId}\n`;
+                const newContent = content + newLine;
+                const msg = getRandomMessage();
+                
+                await github.rest.repos.createOrUpdateFileContents({
+                  owner,
+                  repo,
+                  path,
+                  message: msg,
+                  content: Buffer.from(newContent, 'utf8').toString('base64'),
+                  branch,
+                  sha: sha,
+                  author: {"name": "shadowmoonpig1", "email": "263885875+shadowmoonpig1@users.noreply.github.com"},
+                  committer: {"name": "shadowmoonpig1", "email": "263885875+shadowmoonpig1@users.noreply.github.com"},
+                });
+                
+                core.info(`COMMIT_OK attempt=${attempt} msg=${msg}`);
+                return;
+              } catch (err) {
+                lastError = err;
+                if (err.status === 409 && attempt < 4) {
+                  core.warning(`Conflict on attempt ${attempt}, retrying...`);
+                  await new Promise((r) => setTimeout(r, 1500 * attempt));
+                  continue;
+                }
+                throw err;
+              }
+            }
+            throw lastError;
